@@ -1,1 +1,145 @@
+name: Cross-Platform Release
 
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Release test gate
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxkbcommon-dev libssl-dev pkg-config
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run automated tests before release
+        run: cargo test --locked --all-targets
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact: VN-Launcher-Windows-x64.exe
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            artifact: VN-Launcher-Linux-x64.tar.gz
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            artifact: VN-Launcher-macOS-AppleSilicon.tar.gz
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            artifact: VN-Launcher-macOS-Intel.tar.gz
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read canonical Cargo version and validate release tag
+        id: app-version
+        shell: bash
+        run: |
+          VERSION=$(python -c 'import re; s=open("Cargo.toml", encoding="utf-8").read(); m=re.search(r"(?m)^version\s*=\s*\"([^\"]+)\"", s); print(m.group(1) if m else "")')
+          if [ -z "$VERSION" ]; then echo "Cargo.toml package version not found"; exit 1; fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "Release tag $GITHUB_REF_NAME does not match canonical tag v$VERSION from Cargo.toml"; exit 1;
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install Linux GUI dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev binutils
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build release
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Verify Linux ELF compatibility (GLIBC <= 2.39)
+        if: runner.os == 'Linux'
+        run: |
+          BIN="target/${{ matrix.target }}/release/vn-launcher"
+          readelf -h "$BIN" | grep -E "Class:|Machine:"
+          readelf -d "$BIN" | grep "NEEDED" || true
+          readelf -V "$BIN"
+          MAX_GLIBC=$(readelf -V "$BIN" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -n1)
+          echo "Max GLIBC required: ${MAX_GLIBC:-none}"
+          python3 -c '
+          import re, subprocess, sys
+          out = subprocess.check_output(["readelf", "-V", sys.argv[1]], text=True)
+          bad = []
+          for m in re.finditer(r"GLIBC_(\d+)\.(\d+)", out):
+              maj, min_v = int(m.group(1)), int(m.group(2))
+              if (maj, min_v) > (2, 39):
+                  bad.append(m.group(0))
+          if bad:
+              print("ERROR: Found GLIBC symbols > 2.39:", sorted(set(bad)))
+              sys.exit(1)
+          ' "$BIN"
+
+      - name: Package Windows
+        if: matrix.os == 'windows-latest'
+        run: copy target\${{ matrix.target }}\release\vn-launcher.exe ${{ matrix.artifact }}
+
+      - name: Build Windows Setup Wizard
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.app-version.outputs.version }}
+        run: |
+          $coreVersion = ($env:APP_VERSION -split '[-+]', 2)[0]
+          $numericParts = $coreVersion.Split('.')
+          while ($numericParts.Length -lt 3) { $numericParts += '0' }
+          $assemblyVersion = ($numericParts[0..2] -join '.') + '.0'
+          $generated = @"
+          using System.Reflection;
+          [assembly: AssemblyVersion("$assemblyVersion")]
+          [assembly: AssemblyFileVersion("$assemblyVersion")]
+          [assembly: AssemblyInformationalVersion("$env:APP_VERSION")]
+          "@
+          [System.IO.File]::WriteAllText((Join-Path $PWD 'installer_version.g.cs'), $generated, (New-Object System.Text.UTF8Encoding($false)))
+          $setupAsset = "VN-Launcher-Setup-v$env:APP_VERSION.exe"
+          C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:Microsoft.CSharp.dll /win32icon:vn-launcher.ico /resource:target\${{ matrix.target }}\release\vn-launcher.exe,VNLauncher.exe /out:$setupAsset installer_wizard.cs installer_version.g.cs
+          if ($LASTEXITCODE -ne 0) { throw "Installer compile failed with exit code $LASTEXITCODE" }
+          "VN_SETUP_ASSET=$setupAsset" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Package Unix
+        if: matrix.os != 'windows-latest'
+        run: tar -czf ${{ matrix.artifact }} -C target/${{ matrix.target }}/release vn-launcher
+
+      - name: Upload Release Asset
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          fail_on_unmatched_files: false
+          files: |
+            ${{ matrix.artifact }}
+            VN-Launcher-Setup-*.exe
