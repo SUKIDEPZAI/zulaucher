@@ -36,7 +36,7 @@ pub fn green_bright() -> Color32 { themed(Color32::from_rgb(74, 222, 128), Color
 pub fn green_soft() -> Color32 { themed(Color32::from_rgb(220, 252, 231), Color32::from_rgb(24, 55, 37)) }
 pub fn green_mist() -> Color32 { themed(Color32::from_rgb(240, 253, 244), Color32::from_rgb(17, 31, 23)) }
 pub fn bg() -> Color32 { themed(Color32::from_rgb(244, 250, 246), Color32::from_rgb(10, 17, 13)) }
-pub fn white() -> Color32 { themed(Color32::white(), Color32::from_rgb(18, 29, 23)) }
+pub fn white() -> Color32 { themed(Color32::WHITE, Color32::from_rgb(18, 29, 23)) }
 pub fn border() -> Color32 { themed(Color32::from_rgb(209, 231, 219), Color32::from_rgb(39, 61, 47)) }
 pub fn text() -> Color32 { themed(Color32::from_rgb(17, 38, 29), Color32::from_rgb(232, 245, 236)) }
 pub fn muted() -> Color32 { themed(Color32::from_rgb(91, 112, 101), Color32::from_rgb(157, 177, 164)) }

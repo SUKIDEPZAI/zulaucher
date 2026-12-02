@@ -87,6 +87,7 @@ pub(crate) struct App {
     pub(crate) new_name: String,
     pub(crate) new_version: String,
     pub(crate) new_loader: ModLoader,
+    pub(crate) new_install_fps: bool,
     pub(crate) confirm_delete: Option<String>,
 
     pub(crate) content_kind: ContentKind,
@@ -215,6 +216,7 @@ impl App {
             new_name: String::new(),
             new_version: "1.21.1".into(),
             new_loader: ModLoader::Fabric,
+            new_install_fps: false,
             confirm_delete: None,
             content_kind: ContentKind::Mod,
             content_view: ContentView::Installed,
@@ -272,6 +274,7 @@ impl App {
             new_name: String::new(),
             new_version: "1.21.1".into(),
             new_loader: ModLoader::Fabric,
+            new_install_fps: false,
             confirm_delete: None,
             content_kind: ContentKind::Mod,
             content_view: ContentView::Installed,
